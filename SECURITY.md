@@ -30,7 +30,9 @@
 
 **What an allowed request does.** Host pinning stops a key leaving, not misuse of the service it belongs to. Reads can expose private data. Use narrowly scoped tokens.
 
-**A trojan planted on the drive.** An infected computer could alter the programs on it. After using a computer you don't trust, compare `bin/` with a build you made yourself, using `dist/SHA256SUMS`.
+**A trojan planted on the drive.** An infected computer could alter the programs on it. After using a computer you don't trust, run the installer again from a clean one, which replaces them.
+
+**The installer.** `curl … | sh` runs a script from this repository, so it trusts GitHub and the maintainer's account. The script checks a checksum, which catches a damaged download but not a malicious release. Releases are built by GitHub Actions from the public code, with a signed record of that. If you're signed in to the `gh` tool, the script checks the record; you can too, with `gh attestation verify fob.tar.gz --repo mylesndavid/fob`. The record proves where a file was built, not that the code is safe. To avoid all this, build it yourself.
 
 **Rollback.** Someone with write access could restore an older copy of an encrypted file, or delete files. Keep a backup.
 

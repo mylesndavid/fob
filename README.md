@@ -29,16 +29,26 @@ No account, no server, no cloud. One small program and a folder of standard [age
 
 ## Get started
 
-You need a USB drive and [Go](https://go.dev/dl/) 1.26 or newer. On a Mac, also run `xcode-select --install` once.
-
 ```sh
-git clone https://github.com/mylesndavid/fob && cd fob
-./scripts/build.sh
-./dist/fob-darwin-arm64 init /Volumes/FOB   # pick the program for your computer, and your drive
-sh /Volumes/FOB/fob install                 # lets you type just "fob"
+curl -fsSL https://raw.githubusercontent.com/mylesndavid/fob/main/install.sh | sh
 ```
 
-`init` doesn't erase the drive. It asks you to choose two passwords, one for each drawer; add `--tty` to do that in the terminal.
+Then pick your USB drive. If it isn't plugged in yet, plug it in and it shows up:
+
+```
+  ◆ Fob  setup
+
+  Which USB drive should hold your keys?
+
+  › STICK                   62 GB    empty
+    PHOTOS                  128 GB   14 items on it, which stay
+
+  Nothing on the drive is erased.
+
+  ↑↓ move   Enter choose   Esc quit
+```
+
+You choose two passwords, one for each drawer, and that's it. Run the same line again any time to update your Fob; your keys aren't touched. macOS may ask you to allow access to the drive.
 
 Then copy any API key and run:
 
@@ -103,6 +113,7 @@ Access ends when you pull the drive, run `fob lock`, or let the computer sleep.
 | `fob log` | See every time a key was used |
 | `fob checkup` | Find accounts you couldn't recover today |
 | `fob incident` | Get a recovery plan after a hack |
+| `fob setup` | Set up a new drive, or update one |
 | `fob clone /Volumes/BACKUP` | Make a second Fob |
 | `fob lock` | Lock without unplugging |
 
@@ -126,6 +137,16 @@ age -d -i key.txt secrets/ID.age    # file names are random; the name is inside
 ```
 
 Delete `key.txt` afterwards.
+
+## Build it yourself
+
+You need [Go](https://go.dev/dl/) 1.26 or newer. On a Mac, also run `xcode-select --install` once.
+
+```sh
+git clone https://github.com/mylesndavid/fob && cd fob
+./scripts/build.sh
+./dist/fob-darwin-arm64 setup   # pick the program for your computer
+```
 
 ## Contributing
 

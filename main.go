@@ -30,7 +30,7 @@ import (
 	"fob/internal/vault"
 )
 
-var version = "0.5.0"
+var version = "0.6.0"
 
 const usage = `Fob: an encrypted USB keyring that AI agents can use but not read.
 
@@ -66,6 +66,7 @@ Be ready
   fob incident                    ordered recovery plan
 
 Set up
+  fob setup [DRIVE]               pick a USB drive to set up, or update your Fob
   fob init FOLDER [--tty]         make a drive into a Fob (does not erase it)
   fob install | uninstall         type just “fob”, and get asked on plug-in
   fob skill install               teach the agents on this computer about Fob
@@ -172,7 +173,22 @@ func command(cmd string, args []string) error {
 		if len(pos) != 1 {
 			return usageErr("which folder? For example: fob init /Volumes/FOB")
 		}
-		return initDrive(pos[0], *bins, *tty)
+		n, err := initDrive(pos[0], *bins, *tty)
+		if err != nil {
+			return err
+		}
+		fob := filepath.Join(pos[0], "fob")
+		fmt.Printf("%s is now a Fob, with programs for %d platforms.\n\nNext:\n  sh %q install\n  sh %q add google --breakglass\n  sh %q checkup\n", pos[0], n, fob, fob, fob)
+		return nil
+	case "setup":
+		pos, _, err := parse(fs, args)
+		if err != nil {
+			return err
+		}
+		if len(pos) > 1 {
+			return usageErr("which one drive? For example: fob setup /Volumes/USB")
+		}
+		return setup(strings.Join(pos, ""), *tty)
 	case "skill":
 		if len(args) != 1 || args[0] != "install" {
 			return usageErr("did you mean: fob skill install")
@@ -987,61 +1003,82 @@ func readTTY(label string) (string, error) {
 	return string(b), err
 }
 
-func initDrive(dir, bins string, tty bool) error {
+func initDrive(dir, bins string, tty bool) (programs int, err error) {
 	root, err := filepath.Abs(dir)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if st, err := os.Stat(root); err != nil || !st.IsDir() {
-		return fmt.Errorf("%s is not a folder", root)
+		return 0, fmt.Errorf("%s is not a folder", root)
 	}
 	if isVault(root) {
-		return errors.New("this is already a Fob")
+		return 0, errors.New("this is already a Fob")
 	}
 	if _, err := os.Stat(filepath.Join(root, "keys")); err == nil {
-		return errors.New("there is already a “keys” folder here; use an empty drive")
+		return 0, errors.New("there is already a “keys” folder here; use an empty drive")
 	}
+	daily, bg, err := newPasscodes(tty)
+	if err != nil {
+		return 0, err
+	}
+	if programs, err = putPrograms(root, bins); err != nil {
+		return 0, err
+	}
+	return programs, vault.Create(root, daily, bg)
+}
+
+// putPrograms copies Fob itself onto a drive: this program, any others built with
+// it, and the files that explain the drive. It returns how many programs it wrote.
+func putPrograms(root, bins string) (int, error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if bins == "" {
 		bins = filepath.Dir(exe)
 	}
+	files := map[string][]byte{"SKILL.md": assets.Skill, "START-HERE.txt": assets.StartHere, "fob": assets.Launcher}
 	programs, _ := filepath.Glob(filepath.Join(bins, "fob-*-*"))
-	self := fmt.Sprintf("fob-%s-%s", runtime.GOOS, runtime.GOARCH)
-	copies := map[string]string{self: exe}
+	sources := map[string]string{}
 	for _, p := range programs {
-		copies[filepath.Base(p)] = p
+		sources[filepath.Base(p)] = p
 	}
+	sources[fmt.Sprintf("fob-%s-%s", runtime.GOOS, runtime.GOARCH)] = exe
+	for name, src := range sources {
+		b, err := os.ReadFile(src)
+		if err != nil {
+			return 0, err
+		}
+		files[filepath.Join("bin", name)] = b
+	}
+	if err := os.MkdirAll(filepath.Join(root, "bin"), 0o755); err != nil {
+		return 0, err
+	}
+	for name, b := range files {
+		if err := replaceFile(filepath.Join(root, name), b); err != nil {
+			return 0, err
+		}
+	}
+	return len(sources), nil
+}
 
-	daily, bg, err := newPasscodes(tty)
+// replaceFile swaps a file in one step, so pulling the drive halfway leaves
+// either the old one or the new one.
+func replaceFile(path string, b []byte) error {
+	tmp := filepath.Join(filepath.Dir(path), ".new-"+filepath.Base(path))
+	defer os.Remove(tmp)
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Join(root, "bin"), 0o755); err != nil {
+	_, err = f.Write(b)
+	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
 		return err
 	}
-	for name, src := range copies {
-		b, err := os.ReadFile(src)
-		if err != nil {
-			return err
-		}
-		if err := os.WriteFile(filepath.Join(root, "bin", name), b, 0o755); err != nil {
-			return err
-		}
+	if got, err := os.ReadFile(tmp); err != nil || !bytes.Equal(got, b) {
+		return fmt.Errorf("%s did not save correctly; the drive may be failing", path)
 	}
-	for name, b := range map[string][]byte{"SKILL.md": assets.Skill, "START-HERE.txt": assets.StartHere, "fob": assets.Launcher} {
-		if err := os.WriteFile(filepath.Join(root, name), b, 0o755); err != nil {
-			return err
-		}
-	}
-	if err := vault.Create(root, daily, bg); err != nil {
-		return err
-	}
-	fmt.Printf("%s is now a Fob, with programs for %d platforms.\n\nNext:\n  sh %q unlock\n  sh %q add google --breakglass\n  sh %q checkup\n",
-		root, len(copies), filepath.Join(root, "fob"), filepath.Join(root, "fob"), filepath.Join(root, "fob"))
-	return nil
+	return os.Rename(tmp, path)
 }
 
 // installCommand adds a small script that finds the drive, so nothing secret and
@@ -1071,7 +1108,15 @@ func installCommand() error {
 			return nil
 		}
 	}
-	fmt.Printf("Add %s to your PATH to use it.\n", dir)
+	rc := map[string]string{"zsh": "~/.zshrc", "bash": "~/.bashrc"}[filepath.Base(os.Getenv("SHELL"))]
+	if rc == "" {
+		fmt.Printf("To type just “fob”, add %s to your PATH.\n", dir)
+		return nil
+	}
+	if rc == "~/.bashrc" && runtime.GOOS == "darwin" {
+		rc = "~/.bash_profile"
+	}
+	fmt.Printf("\nTo type just “fob”, run this once, then open a new terminal:\n  echo 'export PATH=\"$HOME/.local/bin:$PATH\"' >> %s\n", rc)
 	return nil
 }
 

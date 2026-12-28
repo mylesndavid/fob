@@ -89,4 +89,39 @@ printf "re_$(openssl rand -hex 20)" > "$HOME/clip"; say_ "$P1"; has "$($F save)"
 has "$($F list)" "github" "keys survived the yank"
 $F install >/dev/null; has "$(FOB_ROOT=$D sh "$HOME/.local/bin/fob" status)" "Unlocked" "the installed command finds the drive"
 $F lock >/dev/null; $F status >/dev/null; ok $? 4 "lock"
+
+# The one-line installer, piped into sh on a real terminal.
+arch=$(uname -m | sed s/x86_64/amd64/); mkdir -p "$T/dl/fob" "$T/USB2"
+cp "$T/fob" "$T/dl/fob/fob-darwin-$arch"; echo other > "$T/dl/fob/fob-linux-amd64"; echo keep > "$T/USB2/photo.jpg"
+tar -C "$T/dl" -czf "$T/dl/fob.tar.gz" fob; (cd "$T/dl" && shasum -a 256 fob.tar.gz > fob.tar.gz.sha256)
+get="cat install.sh | FOB_DOWNLOAD=file://$T/dl sh"
+: > "$HOME/drives"; (sleep 2; printf '%s\n' "$T/USB2" "$D" > "$HOME/drives") &
+say_ "$P1" "$P1" "$P2" "$P2"
+python3 -I scripts/pty.py sh -c "$get" <<X; ok $? 0 "one-liner: waits for a drive, finds it, sets it up"
+want Plug in a USB drive
+want › USB2
+want 1 item on it, which stays
+want already a Fob; update
+send \\r
+want is now a Fob
+want use my fob
+X
+ok "$(cat "$T/USB2/photo.jpg")" keep "files already on the drive are untouched"
+say_ "$P1"; out=$(FOB_ROOT=$T/USB2 "$T/fob" unlock); ok $? 0 "the new Fob opens"; ok "$(cat "$T/USB2/bin/fob-linux-amd64")" other "it carries programs for other computers"
+FOB_ROOT=$T/USB2 "$T/fob" lock >/dev/null
+say_ "$P1"; $F unlock >/dev/null; keys=$(cd "$D" && find keys secrets breakglass -type f | sort | xargs shasum | shasum)
+python3 -I scripts/pty.py sh -c "$get" <<X; ok $? 0 "one-liner updates a Fob"
+want › USB2
+send \\x1b[B
+want › vol
+send \\r
+want Your keys were not touched
+want locked now
+X
+ok "$(cd "$D" && find keys secrets breakglass -type f | sort | xargs shasum | shasum)" "$keys" "and leaves every key alone"
+ok "$(cat "$D/bin/fob-linux-amd64")" other "with new programs"
+$F status >/dev/null; ok $? 4 "locked after an update"; say_ "$P1"; $F unlock >/dev/null; has "$($F list)" github "and opens again"; $F lock >/dev/null
+echo x >> "$T/dl/fob.tar.gz"; out=$(sh -c "$get" 2>&1); ok $? 1 "a changed download is refused"; has "$out" "damaged" "and says so"
+out=$(head -c 1500 install.sh | HOME=$T/none sh 2>&1); [ ! -e "$T/none" ]; ok $? 0 "a cut-off script does nothing"
+ok "$(ls -d "$HOME"/.fob/download.* 2>/dev/null)" "" "no downloads left behind"
 echo; [ $fails = 0 ] && echo "ALL PASSED" || { echo "$fails FAILED"; exit 1; }
