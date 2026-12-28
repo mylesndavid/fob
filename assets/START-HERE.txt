@@ -1,0 +1,21 @@
+THIS DRIVE IS A FOB: AN ENCRYPTED KEYRING FOR YOU AND YOUR AI AGENTS
+
+Found this drive? Everything on it is encrypted and useless without its
+passwords. Please return it to its owner.
+
+Is it yours?
+
+  1. Plug it in.
+  2. Type your password in the window that appears. Never type it in a chat.
+     (No window? Run:  sh ./fob unlock)
+  3. Tell your agent: "Use my fob." Point it at SKILL.md on this drive.
+  4. To look up, copy or add things yourself, run:  sh ./fob
+  5. Pull the drive out when you are done. That ends all access.
+
+Under attack? On a computer you trust, run:   sh ./fob incident
+
+If the Fob software is ever unavailable, the free "age" tool opens the files:
+
+  age -d keys/daily.age > key.txt          (asks for your password)
+  age -d -i key.txt secrets/ID.age         (names are inside the files)
+  Delete key.txt afterwards.

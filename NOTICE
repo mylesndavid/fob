@@ -1,0 +1,11 @@
+Fob includes:
+
+  EFF large wordlist (internal/vault/words.txt), by the Electronic Frontier
+  Foundation, licensed under CC BY 4.0. The dice numbers were removed.
+  https://www.eff.org/dice
+
+Programs built from this repository also contain these Go modules, each under
+its own BSD 3-clause license:
+
+  filippo.io/age, filippo.io/hpke
+  golang.org/x/crypto, golang.org/x/sys, golang.org/x/term

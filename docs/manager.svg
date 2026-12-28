@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 783 344" width="783" height="344" role="img" aria-label="The Fob password manager in a terminal, listing six saved keys and logins">
+<rect x="0.5" y="0.5" width="782" height="343" rx="12" fill="#16181c" stroke="#33373e"/>
+<circle cx="22" cy="21" r="6" fill="#ff5f57"/>
+<circle cx="42" cy="21" r="6" fill="#febc2e"/>
+<circle cx="62" cy="21" r="6" fill="#28c840"/>
+<g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14" xml:space="preserve">
+<text x="38.8" y="62" fill="#5fd7af" font-weight="600" textLength="42.0">◆ Fob</text>
+<text x="668.8" y="62" fill="#8a8f98" textLength="58.8">6 saved</text>
+<text x="55.6" y="108" fill="#e6e8eb" textLength="50.4">github</text>
+<text x="307.6" y="108" fill="#8a8f98" textLength="33.6">work</text>
+<text x="517.6" y="108" fill="#8a8f98" textLength="117.6">api.github.com</text>
+<text x="38.8" y="131" fill="#5fd7af" textLength="8.4">›</text>
+<text x="55.6" y="131" fill="#5fd7af" font-weight="600" textLength="84.0">openrouter</text>
+<text x="517.6" y="131" fill="#8a8f98" font-weight="600" textLength="109.2">openrouter.ai</text>
+<text x="55.6" y="154" fill="#e6e8eb" textLength="50.4">stripe</text>
+<text x="517.6" y="154" fill="#8a8f98" textLength="117.6">api.stripe.com</text>
+<text x="55.6" y="177" fill="#e6e8eb" textLength="33.6">acme</text>
+<text x="517.6" y="177" fill="#8a8f98" textLength="67.2">anywhere</text>
+<text x="55.6" y="200" fill="#e6e8eb" textLength="58.8">netflix</text>
+<text x="307.6" y="200" fill="#8a8f98" textLength="126.0">sam@example.com</text>
+<text x="517.6" y="200" fill="#8a8f98" textLength="42.0">login</text>
+<text x="55.6" y="223" fill="#e6e8eb" textLength="100.8">google-owner</text>
+<text x="517.6" y="223" fill="#8a8f98" textLength="92.4">break-glass</text>
+<text x="38.8" y="269" fill="#5fd7af" textLength="277.2">Copied openrouter. Clears in 30s.</text>
+<text x="38.8" y="315" fill="#8a8f98" textLength="84.0">Enter copy</text>
+<text x="148.0" y="315" fill="#8a8f98" textLength="92.4">paste/n add</text>
+<text x="265.6" y="315" fill="#8a8f98" textLength="50.4">v view</text>
+<text x="341.2" y="315" fill="#8a8f98" textLength="75.6">r replace</text>
+<text x="442.0" y="315" fill="#8a8f98" textLength="67.2">d delete</text>
+<text x="534.4" y="315" fill="#8a8f98" textLength="50.4">/ find</text>
+<text x="610.0" y="315" fill="#8a8f98" textLength="50.4">? help</text>
+</g></svg>
