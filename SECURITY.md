@@ -26,6 +26,10 @@
 
 **Programs started with `fob run`.** They hold the real key and can do anything with it. Scrubbing catches accidents, not intent. A process that deliberately detaches itself can also outlive the drive.
 
+**Files while a program uses them.** Most programs only accept a file's path, so `fob run` writes a real copy to `~/.fob/run`, readable only by your user account. It is deleted when the program ends, when you lock Fob, and when you pull the drive. If the computer loses power first, the copy stays until you next unlock Fob. Deleting a file doesn't guarantee its contents are gone from the disk, so turn on FileVault or your system's disk encryption. `.env` files are given as variables, so no copy is written unless the command asks for one with `{name}`.
+
+**The original of a file you saved.** Fob doesn't delete it. Until you do, it is as exposed as before.
+
 **Clipboard history.** Any program can read a value while it is on the clipboard. On a Mac, Fob marks what it copies so that clipboard apps which follow the convention skip it. `fob save` and `--clipboard` clear the clipboard after saving, but clipboard managers and other devices sharing your clipboard may have kept a copy. Any program can read the clipboard before you save.
 
 **What an allowed request does.** Host pinning stops a key leaving, not misuse of the service it belongs to. Reads can expose private data. Use narrowly scoped tokens.

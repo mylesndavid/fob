@@ -124,6 +124,7 @@ func setup(t *testing.T, h http.HandlerFunc) *rig {
 	r.s = NewServer(root, r.p)
 	r.s.Client.Transport = web.Client().Transport
 	r.s.Exit = func() { close(r.exited) }
+	r.s.Files = filepath.Join(t.TempDir(), "files")
 	d, _ := os.MkdirTemp("/tmp", "fobt")
 	t.Cleanup(func() { os.RemoveAll(d) })
 	r.sock = filepath.Join(d, "s")

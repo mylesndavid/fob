@@ -46,7 +46,7 @@ func hasRoot(es []vault.Entry) bool {
 
 func usable(es []vault.Entry) bool {
 	for _, e := range es {
-		if len(e.Hosts) > 0 || e.Env != "" {
+		if e.File == "" && (len(e.Hosts) > 0 || e.Env != "") {
 			return true
 		}
 	}
@@ -131,7 +131,7 @@ Work from the top. An attacker who still holds your email can undo everything be
 				}
 			}
 			b.WriteString("\n")
-		} else {
+		} else if s.ID != catalog.SavedFile {
 			b.WriteString("**No owner credentials on this drive.** If you are locked out, start account recovery with the provider now; it can take days.\n\n")
 		}
 		for _, step := range s.Recover {

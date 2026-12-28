@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"os"
@@ -40,6 +39,7 @@ type Server struct {
 	Clip   prompt.Clip
 	Client *http.Client
 	Exit   func() // called once, after locking
+	Files  string // folder for files while a program uses them; see files.go
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -79,6 +79,7 @@ func NewServer(root string, p prompt.Prompter) *Server {
 // Serve accepts connections until the vault locks.
 func (s *Server) Serve(ln net.Listener) {
 	s.ln = ln
+	os.RemoveAll(s.Files)
 	go s.watch()
 	for {
 		c, err := ln.Accept()
@@ -168,6 +169,7 @@ func (s *Server) Lock(reason string) {
 		case <-done:
 		case <-time.After(4 * time.Second):
 		}
+		os.RemoveAll(s.Files)
 		s.Exit()
 	})
 }
@@ -638,6 +640,15 @@ func validate(e *vault.Entry) error {
 	if e.Ask != "writes" && e.Ask != "always" && e.Ask != "never" {
 		return errors.New("ask must be writes, always or never")
 	}
+	if e.File != "" && (e.File != filepath.Base(e.File) || strings.Trim(e.File, ".") == "" || e.File != prompt.Clean(e.File, 255)) {
+		return errors.New("that file name can’t be used")
+	}
+	if e.File != "" && len(e.Hosts) > 0 {
+		return errors.New("a file is given to programs, not sent to websites, so leave out --host")
+	}
+	if e.File == "" && e.Binary {
+		return errors.New("that isn’t text")
+	}
 	return nil
 }
 
@@ -645,14 +656,16 @@ func rules(e vault.Entry) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Name: %s   (%s drawer)\n", e.Name, e.Drawer)
 	e = catalog.Fill(e)
-	if len(e.Hosts) == 1 && e.Hosts[0] == catalog.Anywhere {
+	if e.File != "" {
+		b.WriteString("A file, given to programs an agent runs with it.\n")
+	} else if len(e.Hosts) == 1 && e.Hosts[0] == catalog.Anywhere {
 		b.WriteString("Can be sent to any website an agent uses it with.\n")
 	} else if len(e.Hosts) > 0 {
 		fmt.Fprintf(&b, "Will only ever be sent to: %s\n", strings.Join(e.Hosts, ", "))
 	} else {
 		b.WriteString("Will not be sent to any website by Fob.\n")
 	}
-	if e.Env != "" {
+	if e.File == "" && e.Env != "" {
 		fmt.Fprintf(&b, "Programs you approve can receive it as: %s\n", e.Env)
 	}
 	switch {
@@ -676,10 +689,13 @@ func (c *conn) add(v *vault.Vault) (err error) {
 		return err
 	}
 	if _, err := v.Find(e.Name); err == nil {
+		if e.File != "" {
+			return fmt.Errorf("%q already exists; use “fob rotate %s --file PATH” to replace it, or --name to save another", e.Name, e.Name)
+		}
 		return fmt.Errorf("%q already exists; use “fob rotate %s” to replace its value", e.Name, e.Name)
 	}
 	defer func() { c.record(v, "add", e.Name, strings.Join(e.Hosts, ","), err) }()
-	if e.Value, err = c.value("Add a key", rules(e), e.Value); err != nil {
+	if e.Value, err = c.value("Add a key", rules(e), e); err != nil {
 		return err
 	}
 	saved, err := v.Put(e)
@@ -780,30 +796,18 @@ func (c *conn) clearClipboard() {
 	}
 }
 
-// value gets a secret from the human, the clipboard, a file, or the caller's stdin.
-func (c *conn) value(heading, about, given string) (string, error) {
+// value gets a secret from the caller, the clipboard, or the human.
+func (c *conn) value(heading, about string, given vault.Entry) (string, error) {
 	switch {
 	case c.req.Clipboard:
 		return c.fromClipboard(heading, about)
-	case c.req.Path != "":
-		if err := c.check(heading + " from the file " + prompt.Clean(c.req.Path, 300) + "\n\n" + about); err != nil {
-			return "", err
+	case given.File != "" && given.Value != "":
+		if b, err := given.Bytes(); err != nil || len(b) > vault.MaxFile {
+			return "", errors.New("files can be up to 1 MB")
 		}
-		f, err := os.Open(c.req.Path)
-		if err != nil {
-			return "", err
-		}
-		defer f.Close()
-		b, err := io.ReadAll(io.LimitReader(f, maxSecret+1))
-		if err != nil {
-			return "", err
-		}
-		if len(b) > maxSecret {
-			return "", errors.New("that file is larger than 64 KB")
-		}
-		return string(b), nil
-	case given != "":
-		return strings.TrimSpace(given), c.check(heading + " that was piped in\n\n" + about)
+		return given.Value, c.check(heading + " from the file " + given.File + "\n\n" + about)
+	case given.Value != "":
+		return strings.TrimSpace(given.Value), c.check(heading + " that was piped in\n\n" + about)
 	}
 	got, err := c.hidden(prompt.Ask{Kind: prompt.Secret, Title: heading, Text: about, Button: "Save"})
 	return strings.TrimSpace(got), err
@@ -815,9 +819,22 @@ func (c *conn) rotate(v *vault.Vault) (err error) {
 		return err
 	}
 	defer func() { c.record(v, "rotate", e.Name, "", err) }()
-	given := ""
+	given := vault.Entry{}
 	if c.req.Entry != nil {
-		given = c.req.Entry.Value
+		given = *c.req.Entry
+	}
+	if e.File != "" {
+		e.Binary = given.Binary
+		if given.File != "" {
+			e.File = given.File
+		}
+	} else if given.Binary {
+		return fmt.Errorf("%q is not a file, so it can only be replaced with text", e.Name)
+	} else {
+		given.File = ""
+	}
+	if err := validate(&e); err != nil {
+		return err
 	}
 	if e.Value, err = c.value("Replace a key", rules(e), given); err != nil {
 		return err
@@ -850,6 +867,9 @@ func (c *conn) reveal(v *vault.Vault) (err error) {
 	e, err := v.Find(c.req.Name)
 	if err != nil {
 		return err
+	}
+	if e.Binary {
+		return errNotText
 	}
 	defer func() { c.record(v, "reveal", e.Name, "", err) }()
 	full, err := c.secret(v, e, "Your password shows “"+e.Name+"” on this screen. Agents that can see your screen could read it.")

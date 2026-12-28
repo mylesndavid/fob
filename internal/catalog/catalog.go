@@ -157,7 +157,7 @@ const Anywhere = "*"
 // Fill works out where a key may go when nobody said. A service Fob knows uses
 // that service's rules, a login goes nowhere, and any other key goes anywhere.
 func Fill(e vault.Entry) vault.Entry {
-	if len(e.Hosts) > 0 || e.Env != "" || e.Account != "" || e.Drawer != vault.Daily {
+	if e.File != "" || len(e.Hosts) > 0 || e.Env != "" || e.Account != "" || e.Drawer != vault.Daily {
 		return e
 	}
 	if s, known := Get(e.Service); known {
@@ -183,6 +183,10 @@ func Get(id string) (Service, bool) {
 			}
 			return s, true
 		}
+	}
+	if id == SavedFile {
+		return Service{ID: id, Title: "Saved files", Tier: len(Tiers) - 1, Ask: "writes",
+			Recover: []string{"Replace every key and password inside these files, where each one was made"}}, true
 	}
 	return Service{ID: id, Title: id, Tier: len(Tiers) - 1, Auth: bearer, Ask: "always",
 		Recover: []string{"End other sessions and remove unknown members", "Replace every key", "Review recent activity"}}, false

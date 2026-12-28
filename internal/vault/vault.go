@@ -16,6 +16,7 @@ package vault
 import (
 	"bytes"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -28,6 +29,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"filippo.io/age"
 )
@@ -38,7 +40,7 @@ const (
 
 	Marker  = "fob.json"
 	format  = 1
-	maxFile = 4 << 20
+	maxFile = 8 << 20 // room for MaxFile however it is escaped
 )
 
 // WorkFactor is the scrypt cost (2^n) for passwords. 18 needs 256 MiB per guess.
@@ -75,6 +77,29 @@ type Entry struct {
 	Created   time.Time `json:"created"`
 	Rotated   time.Time `json:"rotated"`
 	Value     string    `json:"value,omitempty"`
+
+	File   string `json:"file,omitempty"`   // its file name, if this is a file
+	Binary bool   `json:"binary,omitempty"` // the file is not text, so Value is base64
+}
+
+// MaxFile is the largest file that can be saved.
+const MaxFile = 1 << 20
+
+// SetFile makes b the entry's value.
+func (e *Entry) SetFile(name string, b []byte) {
+	e.File, e.Value, e.Binary = name, string(b), false
+	odd := func(r rune) bool { return r < 32 && r != '\n' && r != '\r' && r != '\t' }
+	if !utf8.Valid(b) || strings.ContainsFunc(e.Value, odd) {
+		e.Value, e.Binary = base64.StdEncoding.EncodeToString(b), true
+	}
+}
+
+// Bytes returns the value exactly as it was saved.
+func (e Entry) Bytes() ([]byte, error) {
+	if e.Binary {
+		return base64.StdEncoding.DecodeString(e.Value)
+	}
+	return []byte(e.Value), nil
 }
 
 // Config is vault-wide state, encrypted to the daily key.

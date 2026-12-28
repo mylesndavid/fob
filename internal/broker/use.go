@@ -42,6 +42,9 @@ func DefaultClient() *http.Client {
 // target resolves what the agent asked for, and refuses any host the secret is
 // not pinned to.
 func target(e vault.Entry, raw string) (*url.URL, error) {
+	if e.File != "" {
+		return nil, fmt.Errorf("%q is a file; use it with “fob run --with %s -- COMMAND”", e.Name, e.Name)
+	}
 	if len(e.Hosts) == 0 {
 		return nil, fmt.Errorf("%q is a login or is only for programs, so Fob does not send it to websites", e.Name)
 	}
@@ -282,7 +285,11 @@ func (c *conn) run(v *vault.Vault) (code int, err error) {
 		}
 		stored = append(stored, e)
 		e = catalog.Fill(e)
-		if e.Env == "" {
+		if e.File != "" {
+			if err := takes(e, c.req.Argv); err != nil {
+				return 0, err
+			}
+		} else if e.Env == "" {
 			return 0, fmt.Errorf("%q may not be given to programs; use “fob http” instead", n)
 		}
 		entries = append(entries, e)
@@ -304,17 +311,25 @@ func (c *conn) run(v *vault.Vault) (code int, err error) {
 			return 0, err
 		}
 	}
-	env := append([]string(nil), c.req.Env...)
+	argv, env := c.req.Argv, append([]string(nil), c.req.Env...)
 	for i, e := range entries {
 		if entries[i], err = c.open(v, stored[i], what); err != nil {
 			return 0, err
 		}
-		env = append(env, e.Env+"="+entries[i].Value)
+		if e.File == "" {
+			env = append(env, e.Env+"="+entries[i].Value)
+			continue
+		}
+		var remove func()
+		if argv, env, remove, err = c.s.give(entries[i], argv, env); err != nil {
+			return 0, err
+		}
+		defer remove()
 	}
 
 	stdout, stderr := NewRedactor(frameWriter{c, "out"}, entries...), NewRedactor(frameWriter{c, "err"}, entries...)
-	cmd := exec.CommandContext(c.ctx, bin, c.req.Argv[1:]...)
-	cmd.Args[0] = c.req.Argv[0]
+	cmd := exec.CommandContext(c.ctx, bin, argv[1:]...)
+	cmd.Args[0] = argv[0]
 	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = c.req.Path, env, stdout, stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }

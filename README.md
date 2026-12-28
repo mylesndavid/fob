@@ -60,6 +60,26 @@ Fob recognises keys from GitHub, OpenAI, Anthropic, Stripe and others, saves it 
 
 Now tell your agent **"use my fob"**. The drive carries a `SKILL.md` that teaches it how. `fob skill install` adds that skill for Claude Code and Codex.
 
+## Files too
+
+`.env` files, SSH keys, certificates, service account JSON, kubeconfigs: anything up to 1 MB.
+
+```sh
+fob save .env          # saved as "shop.env", after the folder it's in
+fob save deploy.pem
+```
+
+Or type `fob` and drag the file into the window. Then:
+
+```sh
+fob run --with shop.env -- npm run dev                        # gets every variable in the file
+fob run --with deploy.pem -- ssh -i {deploy.pem} me@server    # {name} becomes the file's path
+```
+
+Google, AWS and Kubernetes credential files are found automatically, so `fob run --with kubeconfig -- kubectl get pods` just works. To get a file back, select it in `fob` and press `s`.
+
+Saving doesn't delete the original. Once you have a second Fob, delete it yourself.
+
 ## Your password manager
 
 Type `fob`:
@@ -108,6 +128,7 @@ Access ends when you pull the drive, run `fob lock`, or let the computer sleep.
 |---|---|
 | `fob` | Open the password manager |
 | `fob save` | Save the key you just copied |
+| `fob save .env` | Save a whole file |
 | `fob add google --breakglass` | Store a way back into an account |
 | `fob list` | See what's saved, without the values |
 | `fob log` | See every time a key was used |
@@ -123,7 +144,7 @@ Access ends when you pull the drive, run `fob lock`, or let the computer sleep.
 
 - **Fob is new and has not been independently audited.**
 - It protects against leaked files, lost drives, and careless or tricked agents. **It cannot protect an unlocked drive on a computer an attacker already controls.** [SECURITY.md](SECURITY.md) says exactly what is and isn't covered.
-- `fob run` hands the key to that program. `fob http` never does. Prefer `http`.
+- `fob run` hands the key or file to that program. `fob http` never does. Prefer `http`.
 - A drive can fail or get lost, and nobody can reset your passwords. **Make a second Fob.**
 - It's been used most on macOS. On Linux the automated tests pass, but the password windows (which need `zenity`) haven't been tried by hand yet. There's no Windows version.
 
@@ -135,6 +156,8 @@ Your keys don't. The standard `age` tool opens them:
 age -d keys/daily.age > key.txt
 age -d -i key.txt secrets/ID.age    # file names are random; the name is inside
 ```
+
+The result is a small piece of JSON with the key in `value`. For files that aren't text, `value` is base64.
 
 Delete `key.txt` afterwards.
 

@@ -30,7 +30,7 @@ import (
 	"fob/internal/vault"
 )
 
-var version = "0.6.0"
+var version = "0.7.0"
 
 const usage = `Fob: an encrypted USB keyring that AI agents can use but not read.
 
@@ -41,11 +41,14 @@ Use keys
   fob status | list | services
   fob http KEY METHOD PATH [-d DATA] [-H "Name: value"] [-i] --why "..."
   fob run --with KEY[,KEY] --why "..." -- COMMAND ...
+                                  .env files give COMMAND their variables; for other
+                                  files write {KEY} where COMMAND needs the path
   fob test KEY                    check that a key still works
   fob lock                        or just pull out the drive
 
 Manage keys
   fob save                        save the key you just copied, in one step
+  fob save FILE                   save a whole file: .env, .pem, .json, anything up to 1 MB
   fob save SERVICE [options]      the same as: fob add SERVICE --clipboard
   fob add SERVICE [--breakglass] [--name N] [--account WHO] [--note TEXT]
           [--host H] [--auth bearer|basic|header:NAME|query:NAME]
@@ -270,16 +273,45 @@ func command(cmd string, args []string) error {
 		if err != nil {
 			return err
 		}
-		if cmd == "save" {
-			*clipboard = true
-			if len(pos) == 0 && fs.NFlag() == 0 {
-				return save()
-			}
+		if cmd == "save" && len(pos) == 0 && fs.NFlag() == 0 {
+			return save()
 		}
 		if len(pos) != 1 {
 			return usageErr("which service? See: fob services")
 		}
-		s, known := catalog.Get(pos[0])
+		var given vault.Entry // read here, not in the background, so macOS asks about folders at most once
+		service := pos[0]
+		if cmd == "save" && *file == "" {
+			yes, err := isPath(service)
+			if err != nil {
+				return err
+			}
+			if yes {
+				*file, service = service, ""
+			} else {
+				*clipboard = true
+			}
+		}
+		if *file != "" {
+			if *stdin || *clipboard {
+				return usageErr("use only one of --clipboard, --file and --stdin")
+			}
+			if given, err = loadFile(*file); err != nil {
+				return err
+			}
+			switch {
+			case service == "" && given.File == "":
+				service = catalog.Detect(given.Value)
+			case service == "":
+				service = catalog.SavedFile
+				if *name == "" {
+					*name = fileName(*file)
+				}
+			case !given.Binary && !catalog.IsVars(given.File) && !strings.Contains(strings.TrimSpace(given.Value), "\n"):
+				given = vault.Entry{Value: given.Value} // one line is a key that happens to be in a file
+			}
+		}
+		s, known := catalog.Get(service)
 		e := s.Entry()
 		e.Account, e.Note = *account, *note
 		if *breakglass {
@@ -305,14 +337,24 @@ func command(cmd string, args []string) error {
 		if !known && !*breakglass && len(hosts) == 0 && *env == "" {
 			e.Hosts = []string{catalog.Anywhere}
 		}
+		if given.File != "" {
+			e.File, e.Binary, e.Hosts, e.Auth = given.File, given.Binary, hosts, vault.Auth{}
+			if e.Env = *env; e.Env == "" {
+				e.Env = given.Env
+			}
+		}
+		e.Value = given.Value
 		req := broker.Request{Op: "add", Entry: &e}
-		if err := source(&req, *file, *stdin, *clipboard); err != nil {
+		if err := source(&req, "", *stdin, *clipboard); err != nil {
 			return err
 		}
 		if _, err := call(req, nil); err != nil {
 			return err
 		}
 		fmt.Printf("Saved %q in the %s drawer.\n", e.Name, e.Drawer)
+		if given.File != "" && e.Drawer == vault.Daily {
+			fmt.Println("Use it with:", howToUse(e))
+		}
 		if *file != "" {
 			fmt.Printf("The original is still at %s. Delete it once you have a backup of this drive.\n", *file)
 		}
@@ -449,8 +491,8 @@ func source(req *broker.Request, file string, stdin, clipboard bool) error {
 	}
 	req.Clipboard = clipboard
 	if file != "" {
-		p, err := filepath.Abs(file)
-		req.Path = p
+		e, err := loadFile(file)
+		req.Entry = &e
 		return err
 	}
 	if stdin {
@@ -640,7 +682,9 @@ func daemon(root string) error {
 	if err != nil {
 		return err
 	}
-	broker.NewServer(root, prompt.Desktop()).Serve(ln)
+	s := broker.NewServer(root, prompt.Desktop())
+	s.Files = strings.TrimSuffix(sock, ".sock") + "-files"
+	s.Serve(ln)
 	return nil
 }
 
@@ -884,9 +928,20 @@ func show(asJSON bool) error {
 		} else if e.Ask == "always" {
 			asks = "asks"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", e.Name, e.Drawer, dash(places(e)), dash(e.Env), asks, dash(prompt.Clean(e.Account, 60)), dash(prompt.Clean(e.Note, 80)))
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", e.Name, e.Drawer, dash(places(e)), dash(programs(e)), asks, dash(prompt.Clean(e.Account, 60)), dash(prompt.Clean(e.Note, 80)))
 	}
 	return w.Flush()
+}
+
+// programs says how a program receives this entry.
+func programs(e vault.Entry) string {
+	switch {
+	case e.File == "" || e.Env != "":
+		return e.Env
+	case catalog.IsVars(e.File):
+		return "its variables"
+	}
+	return "{" + e.Name + "}"
 }
 
 func places(e vault.Entry) string {

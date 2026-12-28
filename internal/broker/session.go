@@ -79,6 +79,9 @@ func (c *conn) copy(v *vault.Vault) (err error) {
 	if err != nil {
 		return err
 	}
+	if e.Binary {
+		return errNotText
+	}
 	defer func() { c.record(v, "copy", e.Name, "", err) }()
 	full, err := c.secret(v, e, "Your password copies “"+e.Name+"” to the clipboard for 30 seconds.")
 	if err != nil {

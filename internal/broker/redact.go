@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"io"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 
+	"fob/internal/catalog"
 	"fob/internal/vault"
 )
 
@@ -30,7 +32,7 @@ func NewRedactor(w io.Writer, entries ...vault.Entry) *Redactor {
 	seen := map[string]bool{}
 	for _, e := range entries {
 		put := []byte("[fob:" + e.Name + "]")
-		for _, s := range forms(e.Value) {
+		for _, s := range needles(e) {
 			if len(s) >= minNeedle && !seen[s] {
 				seen[s] = true
 				r.needles = append(r.needles, needle{[]byte(s), put})
@@ -41,6 +43,41 @@ func NewRedactor(w io.Writer, entries ...vault.Entry) *Redactor {
 	sort.SliceStable(r.needles, func(i, j int) bool { return len(r.needles[i].find) > len(r.needles[j].find) })
 	return r
 }
+
+// needles lists what to hide for an entry. A file is mostly ordinary text, so
+// only the parts that look secret are hidden, not every line a program might print.
+func needles(e vault.Entry) (out []string) {
+	b, err := e.Bytes()
+	if e.File == "" || err != nil {
+		return forms(e.Value)
+	}
+	text := string(b)
+	out = forms(text)
+	if e.Binary {
+		return out
+	}
+	if catalog.IsVars(e.File) {
+		for _, v := range catalog.Vars(text) {
+			u, err := url.Parse(v[1])
+			plain := err == nil && u.Host != "" && u.User == nil // an address without a password in it
+			if secretName.MatchString(v[0]) || len(v[1]) >= 16 && !plain {
+				out = append(out, forms(v[1])...)
+			}
+		}
+	}
+	// JSON files keep a key's line breaks as \n.
+	for _, s := range longToken.FindAllString(strings.ReplaceAll(text, `\n`, "\n"), -1) {
+		if strings.ContainsAny(s, "0123456789") {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+var (
+	secretName = regexp.MustCompile(`(?i)key|secret|token|pass|pwd|credential|auth|private|dsn`)
+	longToken  = regexp.MustCompile(`[A-Za-z0-9+/_=-]{24,}`)
+)
 
 func forms(v string) []string {
 	js, _ := json.Marshal(v)

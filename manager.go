@@ -58,7 +58,8 @@ type manager struct {
 
 	fields  []field
 	on      int
-	replace string // the key being replaced, or "" for a new one
+	replace string       // the key being replaced, or "" for a new one
+	file    *vault.Entry // the file being saved, if it is one
 
 	then  func(pass string) error // what the break-glass password is for
 	shown string
@@ -84,6 +85,7 @@ func (m *manager) fail(err error) {
 
 func (m *manager) lock() {
 	m.page, m.pass, m.token, m.entries, m.fields = pageLogin, "", "", nil, nil
+	m.file = nil
 	m.shown, m.value, m.search, m.searching, m.then, m.at = "", "", "", false, nil, 0
 }
 
@@ -269,7 +271,9 @@ func (m *manager) pressList(k key) {
 			m.at = 0
 			return
 		}
-		m.openForm("", strings.TrimSpace(k.text))
+		m.openForm("")
+		m.fields[secretField].value = strings.TrimSpace(k.text)
+		m.pasted(k.text)
 		return
 	case "esc":
 		hide()
@@ -296,10 +300,23 @@ func (m *manager) pressList(k key) {
 	case "/":
 		m.searching = true
 	case "n", "a":
-		m.openForm("", "")
+		m.openForm("")
 	case "r":
 		if e, ok := m.selected(); ok {
-			m.openForm(e.Name, "")
+			m.openForm(e.Name)
+		}
+	case "s":
+		if e, ok := m.selected(); ok && e.File != "" {
+			m.guarded(e, func(pass string) error {
+				if err := m.ask(broker.Request{Op: "show", Name: e.Name, Token: m.token, Pass: pass}, &e.Value); err != nil {
+					return err
+				}
+				if err := writeCopy(e); err != nil {
+					return err
+				}
+				m.say("Saved %s in this folder. Delete it when you’re done.", e.File)
+				return nil
+			})
 		}
 	case "d":
 		if _, ok := m.selected(); ok {
@@ -312,6 +329,10 @@ func (m *manager) pressList(k key) {
 		}
 		if m.shown == e.Name {
 			hide()
+			return
+		}
+		if e.Binary {
+			m.say("That file isn’t text. Press s to save a copy of it.")
 			return
 		}
 		m.guarded(e, func(pass string) error {
@@ -336,25 +357,66 @@ func (m *manager) pressList(k key) {
 	}
 }
 
-func (m *manager) openForm(replace, secret string) {
+// secretField is where the secret goes in the form for something new.
+const secretField = 2
+
+const secretLabel = "Password or key"
+
+func (m *manager) openForm(replace string) {
 	m.shown, m.value, m.note = "", "", ""
-	m.page, m.replace, m.on = pageForm, replace, 0
-	what := field{label: "Password or key", hint: "paste it, or press Ctrl-G to make one", hidden: true, value: secret}
+	m.page, m.replace, m.on, m.file = pageForm, replace, 0, nil
+	what := field{label: secretLabel, hint: "paste it, or press Ctrl-G to make one", hidden: true}
+	if e, ok := m.selected(); ok && replace != "" && e.File != "" {
+		what = field{label: "New file", hint: "drag it in here", hidden: true}
+	}
 	if replace != "" {
 		m.fields = []field{what}
 		return
 	}
 	m.fields = []field{{label: "Name", hint: "like github or netflix"}, {label: "Username", hint: "optional"}, what,
 		{label: "Keep in", value: vault.Daily, choice: true}}
-	m.recognise()
+}
+
+// pasted looks at what was just put in the secret field. A file dragged into the
+// terminal arrives as its path.
+func (m *manager) pasted(text string) {
+	path, ok := droppedFile(text)
+	if !ok {
+		m.recognise()
+		return
+	}
+	e, err := loadFile(path)
+	if err != nil {
+		m.fail(err)
+		return
+	}
+	at := &m.fields[m.on]
+	if m.replace == "" {
+		at = &m.fields[secretField]
+	}
+	if e.File == "" { // just a key, in a file
+		at.value = e.Value
+		m.recognise()
+		return
+	}
+	m.file = &e
+	if m.replace != "" {
+		at.label, at.value, at.hidden = "New file", e.File, false
+		return
+	}
+	name := m.fields[0]
+	if name.value == "" {
+		name.value = m.free(fileName(path))
+	}
+	m.fields, m.on = []field{name, m.fields[len(m.fields)-1]}, 0
 }
 
 // recognise fills in the name when the key's format gives it away.
 func (m *manager) recognise() {
-	if m.replace != "" || m.fields[0].value != "" {
+	if m.replace != "" || m.file != nil || m.fields[0].value != "" {
 		return
 	}
-	if id := catalog.Detect(strings.TrimSpace(m.fields[2].value)); id != "" {
+	if id := catalog.Detect(strings.TrimSpace(m.fields[secretField].value)); id != "" {
 		m.fields[0].value = m.free(id)
 		s, _ := catalog.Get(id)
 		m.say("That looks like a key for %s.", s.Title)
@@ -378,7 +440,7 @@ func (m *manager) pressForm(k key) {
 	last := len(m.fields) - 1
 	switch k.name {
 	case "esc":
-		m.page, m.fields, m.note = pageList, nil, ""
+		m.page, m.fields, m.file, m.note = pageList, nil, nil, ""
 	case "up":
 		m.on = max(0, m.on-1)
 	case "down", "tab":
@@ -403,7 +465,7 @@ func (m *manager) pressForm(k key) {
 		}
 	case "generate":
 		for i := range m.fields {
-			if m.fields[i].hidden {
+			if m.fields[i].label == secretLabel {
 				m.fields[i].value, m.on = generate(), i
 				m.say("Made a strong one. Save it, then press Enter on it to copy.")
 			}
@@ -418,7 +480,7 @@ func (m *manager) pressForm(k key) {
 			f.value += k.text
 			if k.name == "paste" {
 				f.value = strings.TrimSpace(f.value)
-				m.recognise()
+				m.pasted(k.text)
 			}
 		default:
 			f.value += strings.ReplaceAll(strings.TrimSpace(strings.ReplaceAll(k.text, "\n", " "))+keepSpace(k.text), "\r", "")
@@ -449,7 +511,11 @@ func (m *manager) save() {
 			stop(0, "Paste the new one first.")
 			return
 		}
-		if err := m.ask(broker.Request{Op: "rotate", Name: m.replace, Token: m.token, Entry: &vault.Entry{Value: v}}, nil); err != nil {
+		e := vault.Entry{Value: v}
+		if m.file != nil {
+			e = *m.file
+		}
+		if err := m.ask(broker.Request{Op: "rotate", Name: m.replace, Token: m.token, Entry: &e}, nil); err != nil {
 			m.fail(err)
 			return
 		}
@@ -457,13 +523,17 @@ func (m *manager) save() {
 		m.say("Replaced %s. Now cancel the old one where it was made.", m.replace)
 		return
 	}
-	name, user, secret, drawer := slug(m.fields[0].value), strings.TrimSpace(m.fields[1].value), strings.TrimSpace(m.fields[2].value), m.fields[3].value
+	name, drawer := slug(m.fields[0].value), m.fields[len(m.fields)-1].value
+	var user, secret string
+	if m.file == nil {
+		user, secret = strings.TrimSpace(m.fields[1].value), strings.TrimSpace(m.fields[secretField].value)
+	}
 	if name == "" {
 		stop(0, "Give it a name.")
 		return
 	}
-	if secret == "" {
-		stop(2, "Paste the password or key, or press Ctrl-G to make one.")
+	if m.file == nil && secret == "" {
+		stop(secretField, "Paste the password or key, or press Ctrl-G to make one.")
 		return
 	}
 	for _, e := range m.entries {
@@ -473,12 +543,20 @@ func (m *manager) save() {
 		}
 	}
 	e := entryFor(name, user, secret, drawer)
+	if m.file != nil {
+		e = *m.file
+		e.Service, e.Name, e.Drawer, e.Ask = catalog.SavedFile, name, drawer, "writes"
+	}
 	if err := m.ask(broker.Request{Op: "add", Token: m.token, Entry: &e}, nil); err != nil {
 		m.fail(err)
 		return
 	}
 	m.page, m.fields, m.search, m.searching = pageList, nil, "", false
 	m.say("Saved %s.", name)
+	if m.file != nil {
+		m.say("Saved %s. The original file is still where it was.", name)
+	}
+	m.file = nil
 	if err := m.refresh(); err != nil {
 		m.fail(err)
 		return
@@ -604,6 +682,8 @@ func (m *manager) view(width, height int) []string {
 		title := "New"
 		if m.replace != "" {
 			title = "Replace " + m.replace
+		} else if m.file != nil {
+			title = "New file"
 		}
 		add(bold + title + reset)
 		add("")
@@ -635,6 +715,9 @@ func (m *manager) view(width, height int) []string {
 			add(mark + tone + pad(f.label, 17) + reset + v + caret)
 		}
 		foot = "↑↓ move   Enter next   Ctrl-G generate   Esc cancel"
+		if m.file != nil {
+			foot = "↑↓ move   Enter next   Esc cancel"
+		}
 		if m.on == len(m.fields)-1 {
 			foot = "↑↓ move   Enter save   Esc cancel"
 			if m.fields[m.on].choice {
@@ -642,8 +725,8 @@ func (m *manager) view(width, height int) []string {
 			}
 		}
 	case pageHelp:
-		for _, l := range [][2]string{{"↑ ↓", "move"}, {"Enter", "copy; the clipboard clears after 30 seconds"}, {"paste", "add whatever you pasted"}, {"n", "new"},
-			{"v", "view or hide"}, {"r", "replace with a new one"}, {"d", "delete"}, {"/", "search"}, {"l", "lock now"}, {"q", "quit; your Fob stays unlocked for agents"}} {
+		for _, l := range [][2]string{{"↑ ↓", "move"}, {"Enter", "copy; the clipboard clears after 30 seconds"}, {"paste", "add what you pasted, or a file you drag in"}, {"n", "new"},
+			{"v", "view or hide"}, {"s", "save a copy of a file into this folder"}, {"r", "replace with a new one"}, {"d", "delete"}, {"/", "search"}, {"l", "lock now"}, {"q", "quit; your Fob stays unlocked for agents"}} {
 			add(teal + pad(l[0], 8) + reset + l[1])
 		}
 		foot = "Any key goes back"
@@ -660,7 +743,7 @@ func (m *manager) view(width, height int) []string {
 		switch {
 		case len(m.entries) == 0:
 			add("Nothing here yet.")
-			add(dim + "Paste a key or password to add your first one." + reset)
+			add(dim + "Paste a key or password, or drag in a file, to add your first one." + reset)
 		case len(list) == 0:
 			add(dim + "Nothing matches." + reset)
 		}
@@ -673,7 +756,9 @@ func (m *manager) view(width, height int) []string {
 		for i := from; i < len(list) && i < from+room; i++ {
 			e := list[i]
 			where := "login"
-			if len(e.Hosts) > 0 {
+			if e.File != "" {
+				where = "file"
+			} else if len(e.Hosts) > 0 {
 				where = places(e)
 			} else if e.Env != "" {
 				where = "for programs"
@@ -702,6 +787,12 @@ func (m *manager) view(width, height int) []string {
 			add(amber + fmt.Sprintf("%d damaged files on the drive were skipped.", m.warned) + reset)
 		}
 		foot = "Enter copy   paste/n add   v view   r replace   d delete   / find   ? help"
+		if e, ok := m.selected(); ok && e.File != "" {
+			foot = "Enter copy   s save a copy   v view   r replace   d delete   / find   ? help"
+			if e.Binary {
+				foot = "s save a copy   paste/n add   r replace   d delete   / find   ? help"
+			}
+		}
 		if m.searching {
 			foot = "type to search   Enter copy   Esc clear"
 		}
@@ -715,9 +806,9 @@ func (m *manager) view(width, height int) []string {
 	note := ""
 	switch {
 	case m.note != "" && m.bad:
-		note = amber + m.note + reset
+		note = amber + pad(m.note, min(len([]rune(m.note)), w)) + reset
 	case m.note != "":
-		note = teal + m.note + reset
+		note = teal + pad(m.note, min(len([]rune(m.note)), w)) + reset
 	case m.now().Before(m.lentTill) && m.page == pageList:
 		note = teal + fmt.Sprintf("Copied %s. Clears in %ds.", m.lentName, int(m.lentTill.Sub(m.now()).Seconds())+1) + reset
 	}

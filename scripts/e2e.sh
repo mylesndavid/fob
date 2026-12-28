@@ -68,6 +68,33 @@ never $K
 X
 ok "$(cat "$HOME/clip")" "$K" "Enter put it on the clipboard"
 out=$($F copy github-2 2>&1 </dev/null); ok $? 3 "without the password, copy is refused"; not "$out" "$K" "and shows nothing"
+
+# Files.
+mkdir -p "$T/shop"; SEC="s3cr-$(openssl rand -hex 12)"; printf 'API_SECRET=%s\nPORT=3000\n' "$SEC" > "$T/shop/.env"
+head -c 5000 /dev/urandom > "$T/shop/cert.p12"; printf 'kind: Config\ntoken: %s\n' "$SEC" > "$T/shop/kubeconfig"
+say_ once once once once once once
+out=$(cd "$T/shop" && $F save .env); ok $? 0 "save a .env file"; has "$out" 'Saved "shop.env"' "named after its folder"; has "$out" "still at .env" "and says where the original is"
+out=$($F save "$T/shop/cert.p12"); has "$out" "COMMAND {cert.p12}" "saving another file says how to use it"
+$F save "$T/shop/kubeconfig" >/dev/null
+out=$($F list); has "$out" "its variables" "list shows a .env file"; has "$out" "KUBECONFIG" "a kubeconfig is recognised"; not "$out" "$SEC" "list hides what is inside"
+$F confirm off >/dev/null
+has "$($F run --with shop.env -- sh -c 'echo $API_SECRET on $PORT')" "[fob:shop.env] on 3000" "a program gets the variables; output hides the secret"
+$F run --with cert.p12 -- cmp {cert.p12} "$T/shop/cert.p12"; ok $? 0 "a program gets the exact file"
+$F run --with kubeconfig -- sh -c 'cmp "$KUBECONFIG" "$1"' sh "$T/shop/kubeconfig"; ok $? 0 "or finds it through its variable"
+ok "$(find "$HOME/.fob" -path '*-files/*')" "" "no copies left on this computer"
+(cd "$T/shop" && $F save .env) >/dev/null 2>&1; ok $? 1 "saving the same name again is refused"
+$F rotate shop.env --file "$T/shop/.env" >/dev/null; ok $? 0 "rotate takes a file"
+out=$($F save ./nope.pem 2>&1); ok $? 2 "a missing file is an error"; has "$out" "no file at" "and says so"
+python3 -I scripts/pty.py sh "$D/fob" <<X; ok $? 0 "password manager: drag a file in"
+want Password
+send $P1\\r
+want saved
+paste $T/shop/cert.p12
+want New file
+send \\r\\r
+want Saved cert.p12-2
+X
+$F confirm on >/dev/null
 out=$($F log); has "$out" "denied" "log records the denial"
 not "$(ps axww -o command)" "$TOK" "key is not in the process list"
 not "$(grep -raF "$TOK" "$HOME/.fob" "$D" 2>/dev/null)" "$TOK" "key is not on disk"
